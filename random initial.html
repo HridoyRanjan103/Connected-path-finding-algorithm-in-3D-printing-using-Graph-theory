@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hamiltonian Path · Grid with Holes + Custom Start</title>
+  <style>
+    :root {
+      --color-text-primary: #1e1e1e;
+      --color-text-secondary: #5e5e5e;
+      --color-text-info: #2563eb;
+      --color-border-primary: #888;
+      --color-border-secondary: #ccc;
+      --color-border-tertiary: #ddd;
+      --color-border-info: #3b82f6;
+      --color-background-secondary: #f0f0f0;
+      --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      --border-radius-md: 6px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 20px;
+      font-family: var(--font-sans);
+      background: #fafafa;
+      color: var(--color-text-primary);
+    }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; }
+    .ctrl {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      padding: 10px 0; font-size: 13px; color: var(--color-text-secondary);
+    }
+    .cg { display: flex; align-items: center; gap: 6px; }
+    #gw {
+      position: relative; display: inline-block;
+      border: 0.5px solid var(--color-border-secondary);
+      border-radius: var(--border-radius-md); overflow: hidden;
+      cursor: crosshair; user-select: none; -webkit-user-select: none;
+      background: #ffffff; box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+    }
+    #grid { display: grid; }
+    .c {
+      border-right: 0.5px solid var(--color-border-tertiary);
+      border-bottom: 0.5px solid var(--color-border-tertiary);
+      background: #ffffff; transition: background 0.05s;
+    }
+    .c.H { background: var(--color-text-primary) !important; opacity: 0.75; }
+    #sv { position: absolute; top: 0; left: 0; pointer-events: none; }
+    .b {
+      padding: 5px 11px; font-size: 12px;
+      border: 0.5px solid var(--color-border-secondary);
+      border-radius: var(--border-radius-md); background: transparent;
+      cursor: pointer; color: var(--color-text-primary);
+      transition: background 0.1s; font-weight: 500;
+    }
+    .b:hover { background: var(--color-background-secondary); }
+    .b.on { background: var(--color-background-secondary); border-color: var(--color-border-primary); }
+    .b.go { border-color: var(--color-border-info); color: var(--color-text-info); }
+    #st { font-size: 12px; color: var(--color-text-secondary); margin: 6px 0; min-height: 18px; }
+    .leg {
+      display: flex; gap: 14px; font-size: 11px; color: var(--color-text-secondary);
+      margin-top: 2px; align-items: center; flex-wrap: wrap;
+    }
+    .ld {
+      width: 10px; height: 10px; border-radius: 50%; display: inline-block;
+      vertical-align: middle; margin-right: 3px;
+    }
+    input[type="range"] { accent-color: #7c3aed; }
+  </style>
+</head>
+<body>
+<h2 class="sr-only">Hamiltonian Path Finder — Grid with Rectangular Holes and Custom Start</h2>
+
+<div class="ctrl">
+  <div class="cg"><span>Rows <b id="rv">7</b></span><input type="range" min="3" max="13" value="7" id="rr" oninput="rz('r',+this.value)" style="width:72px"></div>
+  <div class="cg"><span>Cols <b id="cv">9</b></span><input type="range" min="3" max="13" value="9" id="rc" oninput="rz('c',+this.value)" style="width:72px"></div>
+  <div class="cg" style="margin-left:auto;gap:6px;">
+    <button class="b on" id="bd" onclick="sm('d')">Draw hole</button>
+    <button class="b" id="be" onclick="sm('e')">Erase</button>
+    <button class="b" id="bs" onclick="sm('s')">Set start</button>
+  </div>
+  <button class="b go" onclick="go()">Solve ↗</button>
+  <button class="b" onclick="cp()">Clear path</button>
+  <button class="b" onclick="clearStart()">Clear start</button>
+  <button class="b" onclick="ra()">Reset</button>
+</div>
+
+<div id="gw">
+  <div id="grid"></div>
+  <svg id="sv"></svg>
+</div>
+<div id="st">Click 'Set start' and pick a cell, draw holes, then Solve.</div>
+<div class="leg">
+  <span><span class="ld" style="background:#22c55e;border:1.5px solid white;"></span>Start (user set)</span>
+  <span><span class="ld" style="background:#ef4444;border:1.5px solid white;"></span>End</span>
+  <span><span class="ld" style="background:#7c3aed;"></span>Path</span>
+  <span><span class="ld" style="background:var(--color-text-primary);opacity:0.7;"></span>Hole</span>
+</div>
+
+<script>
+  (function(){
+    // ----- state -----
+    let R=7, C=9, CS=44;
+    let holes=new Set();
+    let path=[];
+    let mode='d';               // 'd'=draw hole, 'e'=erase, 's'=set start
+    let startCell = null;       // [r,c] or null
+    let mdown=false, d0=null;
+    let atid=null, ai=0;
+
+    const G=id=>document.getElementById(id);
+    const gEl=G('grid'), svEl=G('sv'), stEl=G('st'), wEl=G('gw');
+
+    const k=(r,c)=>r*100+c;
+    const dirs=[[-1,0],[1,0],[0,-1],[0,1]];
+
+    // ----- UI mode -----
+    function sm(m){
+      mode=m;
+      G('bd').className = 'b' + (m==='d'?' on':'');
+      G('be').className = 'b' + (m==='e'?' on':'');
+      G('bs').className = 'b' + (m==='s'?' on':'');
+    }
+
+    // ----- resize -----
+    function rz(w,v){
+      if(w==='r'){ R=v; G('rv').textContent=v; }
+      else { C=v; G('cv').textContent=v; }
+      holes.clear();
+      startCell = null;
+      path=[];
+      build();
+      stEl.textContent='Grid resized. Set start, draw holes, then Solve.';
+    }
+
+    function ra(){
+      holes.clear();
+      startCell = null;
+      path=[];
+      clearAnim();
+      build();
+      stEl.textContent='Click "Set start" to choose a starting cell.';
+    }
+
+    function cp(){
+      clearAnim();
+      path=[];
+      renderPath();
+    }
+
+    function clearStart(){
+      startCell = null;
+      renderPath();   // redraw without start marker
+      stEl.textContent='Start cleared. You can set a new one.';
+    }
+
+    function clearAnim(){
+      if(atid){ clearTimeout(atid); atid=null; }
+      ai=0;
+    }
+
+    function calcCS(){
+      return Math.max(24, Math.min(Math.floor(552/C), Math.floor(400/R), 60));
+    }
+
+    // ----- build grid -----
+    function build(){
+      CS=calcCS();
+      gEl.style.gridTemplateColumns = `repeat(${C},${CS}px)`;
+      gEl.innerHTML='';
+      for(let r=0; r<R; r++){
+        for(let c=0; c<C; c++){
+          const d=document.createElement('div');
+          d.className = 'c' + (holes.has(k(r,c))?' H':'');
+          d.id = 'g'+r+'-'+c;
+          d.style.cssText = `width:${CS}px;height:${CS}px;`;
+          gEl.appendChild(d);
+        }
+      }
+      svEl.style.cssText = `width:${C*CS}px;height:${R*CS}px;`;
+      svEl.setAttribute('viewBox', `0 0 ${C*CS} ${R*CS}`);
+      svEl.innerHTML='';
+      renderPath();
+    }
+
+    // ----- interaction -----
+    function cfe(e){
+      const b=wEl.getBoundingClientRect();
+      const x=e.clientX-b.left, y=e.clientY-b.top;
+      const c=Math.floor(x/CS), r=Math.floor(y/CS);
+      return (r>=0 && r<R && c>=0 && c<C) ? [r,c] : [null,null];
+    }
+
+    function sc(r,c,h){
+      if(r<0||r>=R||c<0||c>=C) return;
+      if(h) holes.add(k(r,c)); else holes.delete(k(r,c));
+      const el = G('g'+r+'-'+c);
+      if(el) el.className = 'c' + (h?' H':'');
+    }
+
+    wEl.addEventListener('mousedown', e => {
+      mdown=true;
+      const [r,c] = cfe(e);
+      if(r==null) return;
+      
+      if(mode === 's'){
+        // Set start (only if not a hole)
+        if(!holes.has(k(r,c))){
+          startCell = [r,c];
+          cp();  // clear any existing path
+          renderPath();  // show start marker
+          stEl.textContent = `Start set at (${r}, ${c}). Draw holes and solve.`;
+        } else {
+          stEl.textContent = `Cannot set start on a hole. Erase hole first.`;
+        }
+        return;
+      }
+      
+      d0=[r,c];
+      sc(r,c, mode==='d');
+      cp();
+    });
+
+    wEl.addEventListener('mousemove', e => {
+      if(!mdown || !d0) return;
+      if(mode === 's') return;  // dragging not used for set start
+      const [r,c] = cfe(e);
+      if(r==null) return;
+      if(mode==='d'){
+        const [r0,c0] = d0;
+        for(let dr=Math.min(r0,r); dr<=Math.max(r0,r); dr++)
+          for(let dc=Math.min(c0,c); dc<=Math.max(c0,c); dc++)
+            sc(dr,dc,true);
+      } else {
+        sc(r,c,false);
+      }
+      cp();
+    });
+
+    document.addEventListener('mouseup', ()=>{
+      mdown=false; d0=null;
+    });
+
+    // ----- solver (accepts optional start) -----
+    function go(){
+      cp();
+      if(!startCell){
+        stEl.textContent='Please set a starting cell first (use "Set start").';
+        return;
+      }
+      const [sr, sc] = startCell;
+      if(holes.has(k(sr,sc))){
+        stEl.textContent='Start cell is a hole! Clear the hole or choose another start.';
+        return;
+      }
+      
+      stEl.textContent='Solving…';
+      setTimeout(()=>{
+        const res = hamiltonian(startCell);
+        if(res==='timeout') stEl.textContent='⚠ Timed out. Try a smaller grid or different holes.';
+        else if(res==='impossible') stEl.textContent='✗ Impossible: black/white cell imbalance.';
+        else if(!res || res.length===0) stEl.textContent='✗ No Hamiltonian path exists from this start.';
+        else {
+          path=res;
+          stEl.textContent=`✓ Path found — ${path.length} cells. Animating…`;
+          startAnim();
+        }
+      },10);
+    }
+
+    function hamiltonian(givenStart=null){
+      const valid = (r,c) => r>=0 && r<R && c>=0 && c<C && !holes.has(k(r,c));
+      const cells = [];
+      for(let r=0; r<R; r++) for(let c=0; c<C; c++) if(valid(r,c)) cells.push([r,c]);
+      const N = cells.length;
+      if(N===0) return [];
+      if(N===1) return [cells[0]];
+
+      // No holes & no given start? Use snake; if given start, we must search.
+      if(holes.size===0 && !givenStart){
+        const p=[];
+        for(let r=0; r<R; r++){
+          if(r%2===0) for(let c=0; c<C; c++) p.push([r,c]);
+          else for(let c=C-1; c>=0; c--) p.push([r,c]);
+        }
+        return p;
+      }
+
+      // Checkerboard feasibility
+      let bl=0, wh=0;
+      cells.forEach(([r,c])=> (r+c)%2===0 ? bl++ : wh++);
+      if(Math.abs(bl-wh)>1) return 'impossible';
+
+      const vis = new Uint8Array(R*C);
+      let unvis = N, iters = 0;
+      const MAXI = 2500000;
+
+      const nbrs = (r,c) => {
+        const ns=[];
+        for(const [dr,dc] of dirs){
+          const nr=r+dr, nc=c+dc;
+          if(valid(nr,nc) && !vis[nr*C+nc]) ns.push([nr,nc]);
+        }
+        return ns;
+      };
+
+      const conn = () => {
+        if(unvis<=1) return true;
+        let sr=-1, sc=-1;
+        for(const [r,c] of cells) if(!vis[r*C+c]){ sr=r; sc=c; break; }
+        const seen = new Uint8Array(R*C);
+        const q = [[sr,sc]]; seen[sr*C+sc]=1;
+        let cnt=1, qi=0;
+        while(qi<q.length){
+          const [r,c] = q[qi++];
+          for(const [dr,dc] of dirs){
+            const nr=r+dr, nc=c+dc, nk=nr*C+nc;
+            if(valid(nr,nc) && !vis[nk] && !seen[nk]){
+              seen[nk]=1; cnt++; q.push([nr,nc]);
+            }
+          }
+        }
+        return cnt===unvis;
+      };
+
+      const p = [];
+      const bt = () => {
+        if(++iters > MAXI) return 2;
+        if(p.length === N) return 1;
+        const [cr,cc] = p[p.length-1];
+        const ns = nbrs(cr,cc);
+        ns.sort((a,b)=>{
+          const ak=a[0]*C+a[1]; vis[ak]=1; const an=nbrs(a[0],a[1]).length; vis[ak]=0;
+          const bk=b[0]*C+b[1]; vis[bk]=1; const bn=nbrs(b[0],b[1]).length; vis[bk]=0;
+          return an-bn;
+        });
+        for(const [nr,nc] of ns){
+          const nk=nr*C+nc; vis[nk]=1; unvis--; p.push([nr,nc]);
+          if(conn()){
+            const r2 = bt();
+            if(r2) return r2;
+          }
+          p.pop(); vis[nk]=0; unvis++;
+        }
+        return 0;
+      };
+
+      // If given start, try only that cell
+      const starts = givenStart ? [givenStart] : [...cells].sort((a,b)=>{
+        return dirs.filter(([dr,dc])=>valid(a[0]+dr,a[1]+dc)).length
+             - dirs.filter(([dr,dc])=>valid(b[0]+dr,b[1]+dc)).length;
+      });
+
+      for(const [sr,sc] of starts){
+        if(iters>MAXI) return 'timeout';
+        const sk = sr*C+sc; vis[sk]=1; unvis--; p.push([sr,sc]);
+        const r = bt();
+        if(r===1) return p;
+        if(r===2) return 'timeout';
+        p.pop(); vis[sk]=0; unvis++;
+      }
+      return null;
+    }
+
+    // ----- animation -----
+    function startAnim(){
+      clearAnim(); ai=0;
+      const step = () => {
+        ai++; renderPath(ai);
+        if(ai < path.length){
+          atid = setTimeout(step, Math.max(15, Math.min(90, 1400/path.length)));
+        } else {
+          stEl.textContent = `✓ Hamiltonian path complete — all ${path.length} cells visited.`;
+        }
+      };
+      step();
+    }
+
+    // ----- SVG rendering (includes start marker even without path) -----
+    function pathD(pts){
+      if(pts.length<2) return '';
+      const rad = CS*0.33;
+      let d = `M${pts[0][0]} ${pts[0][1]}`;
+      for(let i=1; i<pts.length; i++){
+        const [x,y] = pts[i];
+        if(i<pts.length-1){
+          const [px,py] = pts[i-1], [nx,ny] = pts[i+1];
+          const ix = x-px, iy = y-py, il = Math.sqrt(ix*ix+iy*iy);
+          const ox = nx-x, oy = ny-y, ol = Math.sqrt(ox*ox+oy*oy);
+          if((ix*ox + iy*oy)/(il*ol) < 0.99){
+            const cr = Math.min(rad, il*0.44, ol*0.44);
+            d += ` L${x-(ix/il)*cr} ${y-(iy/il)*cr} Q${x} ${y} ${x+(ox/ol)*cr} ${y+(oy/ol)*cr}`;
+          } else {
+            d += ` L${x} ${y}`;
+          }
+        } else {
+          d += ` L${x} ${y}`;
+        }
+      }
+      return d;
+    }
+
+    function renderPath(n){
+      svEl.innerHTML='';
+      const ns = 'http://www.w3.org/2000/svg';
+      const total = path.length;
+      n = (n===undefined) ? total : Math.min(n,total);
+      
+      // --- Draw user-set start marker (always if startCell exists) ---
+      if(startCell){
+        const [sr, sc] = startCell;
+        const [x, y] = [sc*CS+CS/2, sr*CS+CS/2];
+        const sw = Math.max(2.5, CS*0.16);
+        const sd = document.createElementNS(ns,'circle');
+        sd.setAttribute('cx', x); sd.setAttribute('cy', y);
+        sd.setAttribute('r', Math.max(5, sw*1.1));
+        sd.setAttribute('fill','#22c55e');
+        sd.setAttribute('stroke','white');
+        sd.setAttribute('stroke-width','1.5');
+        svEl.appendChild(sd);
+        // Optionally show "S" text if no path yet
+        if(CS >= 32 && (n===0 || (path.length>0 && path[0][0]!==sr && path[0][1]!==sc))){
+          const t = document.createElementNS(ns,'text');
+          t.setAttribute('x', x); t.setAttribute('y', y);
+          t.setAttribute('text-anchor','middle'); t.setAttribute('dominant-baseline','central');
+          t.setAttribute('font-size', Math.max(8, Math.floor(CS*0.22)));
+          t.setAttribute('font-weight','bold'); t.setAttribute('fill','white');
+          t.setAttribute('font-family','var(--font-sans)');
+          t.textContent = 'S';
+          svEl.appendChild(t);
+        }
+      }
+
+      if(n<1) return;
+
+      const pts = path.slice(0,n).map(([r,c])=>[c*CS+CS/2, r*CS+CS/2]);
+      const sw = Math.max(2.5, CS*0.16);
+      
+      // Path line
+      if(n>=2){
+        const pe = document.createElementNS(ns,'path');
+        pe.setAttribute('d', pathD(pts));
+        pe.setAttribute('fill','none');
+        pe.setAttribute('stroke','#7c3aed');
+        pe.setAttribute('stroke-width', sw);
+        pe.setAttribute('stroke-linecap','round');
+        pe.setAttribute('stroke-linejoin','round');
+        svEl.appendChild(pe);
+      }
+
+      const showNums = CS >= 32;
+
+      // Intermediate dots & numbers
+      for(let i=0; i<n; i++){
+        const [x,y] = pts[i];
+        const h = Math.round(120 - i/Math.max(total-1,1)*120);
+        const dot = document.createElementNS(ns,'circle');
+        dot.setAttribute('cx', x); dot.setAttribute('cy', y);
+        dot.setAttribute('r', Math.max(2.5, sw*0.6));
+        dot.setAttribute('fill', `hsl(${h},72%,50%)`);
+        svEl.appendChild(dot);
+        if(showNums && i>0 && i<n-1){
+          const txt = document.createElementNS(ns,'text');
+          txt.setAttribute('x', x); txt.setAttribute('y', y);
+          txt.setAttribute('text-anchor','middle'); txt.setAttribute('dominant-baseline','central');
+          txt.setAttribute('font-size', Math.max(8, Math.floor(CS*0.22)));
+          txt.setAttribute('font-weight','500'); txt.setAttribute('fill','white');
+          txt.setAttribute('font-family','var(--font-sans)');
+          txt.textContent = i+1;
+          svEl.appendChild(txt);
+        }
+      }
+
+      // Start dot (first of path) – override with green
+      if(n>=1){
+        const sd = document.createElementNS(ns,'circle');
+        sd.setAttribute('cx', pts[0][0]); sd.setAttribute('cy', pts[0][1]);
+        sd.setAttribute('r', Math.max(5, sw*1.1));
+        sd.setAttribute('fill','#22c55e');
+        sd.setAttribute('stroke','white'); sd.setAttribute('stroke-width','1.5');
+        svEl.appendChild(sd);
+        if(showNums){
+          const t = document.createElementNS(ns,'text');
+          t.setAttribute('x', pts[0][0]); t.setAttribute('y', pts[0][1]);
+          t.setAttribute('text-anchor','middle'); t.setAttribute('dominant-baseline','central');
+          t.setAttribute('font-size', Math.max(8, Math.floor(CS*0.22)));
+          t.setAttribute('font-weight','500'); t.setAttribute('fill','white');
+          t.setAttribute('font-family','var(--font-sans)');
+          t.textContent = '1';
+          svEl.appendChild(t);
+        }
+      }
+
+      // End dot (red) when fully drawn
+      if(n>=2 && n===total){
+        const ed = document.createElementNS(ns,'circle');
+        ed.setAttribute('cx', pts[n-1][0]); ed.setAttribute('cy', pts[n-1][1]);
+        ed.setAttribute('r', Math.max(5, sw*1.1));
+        ed.setAttribute('fill','#ef4444');
+        ed.setAttribute('stroke','white'); ed.setAttribute('stroke-width','1.5');
+        svEl.appendChild(ed);
+        if(showNums){
+          const t = document.createElementNS(ns,'text');
+          t.setAttribute('x', pts[n-1][0]); t.setAttribute('y', pts[n-1][1]);
+          t.setAttribute('text-anchor','middle'); t.setAttribute('dominant-baseline','central');
+          t.setAttribute('font-size', Math.max(8, Math.floor(CS*0.22)));
+          t.setAttribute('font-weight','500'); t.setAttribute('fill','white');
+          t.setAttribute('font-family','var(--font-sans)');
+          t.textContent = total;
+          svEl.appendChild(t);
+        }
+      }
+    }
+
+    // Expose global functions
+    window.sm = sm;
+    window.rz = rz;
+    window.ra = ra;
+    window.cp = cp;
+    window.go = go;
+    window.clearStart = clearStart;
+
+    build();
+  })();
+</script>
+</body>
+</html>
